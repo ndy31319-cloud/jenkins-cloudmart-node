@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
-export const policy = { threshold: 200000, discountPercent: 0 };
+export const policy = { threshold: 200000, discountPercent: 10 };
 export const catalog = [
  {id:'cloud',name:'Cloud Compute Pro',category:'Cloud',desc:'고성능 클라우드 컴퓨팅 학습 패키지',price:129000,stock:12,icon:'cloud',color:'blue',tag:'BEST SELLER'},
  {id:'gpu',name:'AI GPU Accelerator',category:'AI',desc:'딥러닝 및 모델 추론 워크스테이션',price:249000,stock:8,icon:'cpu',color:'purple',tag:'AI READY'},
