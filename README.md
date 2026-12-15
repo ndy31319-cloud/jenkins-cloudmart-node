@@ -18,3 +18,29 @@ http://localhost:3000 접속. 개발 모드: `npm run dev`. 테스트는 임시 
 
 ## 다음 실습: 할인 기능
 현재는 할인이 0%이다. develop에서 테스트 `v1 baseline`의 예상 할인 25800, 총액 232200으로 변경(테스트 이름도 변경). 코드 변경 전 CI 실패를 확인한다. `src/store.js`의 `discountPercent: 0`을 `discountPercent: 10`으로 변경, `npm version 1.1.0 --no-git-tag-version`으로 버전 및 잠금 파일 수정. 테스트 성공 후 main PR merge. 20만원 이상 주문 할인 배너가 자동 노출되며, 장바구니와 서버 주문 계산에 적용된다. 이 할인 테스트와 함께 `server calculates price`의 단일 129000원 주문은 할인되지 않는 것도 유지된다.
+
+## Version 1.1.0
+
+New features:
+
+- 10 percent discount for orders of 200000 KRW or more
+- Dynamic promotion banner
+- Discount calculation in cart and backend
+- Automated validation of discount policy
+
+Deployment:
+
+GitHub -> Jenkins -> Amazon EC2
+
+## Version 1.1.0
+
+New features:
+
+- 10 percent discount for orders of 200000 KRW or more
+- Dynamic promotion banner
+- Discount calculation in cart and backend
+- Automated validation of discount policy
+
+Deployment:
+
+GitHub -> Jenkins -> Amazon EC2
