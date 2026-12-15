@@ -6,7 +6,7 @@ pipeline {
         disableRestartFromStage()
         skipStagesAfterUnstable()
         buildDiscarder(logRotator(numToKeepStr: '10'))
-        timeout(time: 20, unit: 'MINUTES')
+        timeout(time: 30, unit: 'MINUTES')
     }
     stages {
         stage('Checkout') {
@@ -22,33 +22,47 @@ pipeline {
         stage('Build') {
             steps { sh 'npm run build' }
         }
-        stage('Package') {
-            when { branch 'main' }
+        stage('Docker Build') {
             steps {
-                sh 'tar -czf cloudmart.tar.gz -C dist . && sha256sum cloudmart.tar.gz > cloudmart.tar.gz.sha256'
-                archiveArtifacts artifacts: 'cloudmart.tar.gz,cloudmart.tar.gz.sha256,dist/build-info.json,reports/junit.xml', fingerprint: true
+                sh '''#!/bin/bash
+set -euo pipefail
+VERSION="$(node -p "require('./package.json').version")"
+COMMIT="$(git rev-parse HEAD)"
+IMAGE="cloudmart-node:v${VERSION}-${BRANCH_NAME}-${BUILD_NUMBER}-${COMMIT:0:12}"
+printf '%s\\n' "$IMAGE" > image-ref.txt
+docker build -t "$IMAGE" .
+docker image inspect --format '{{.Id}}' "$IMAGE" > image-id.txt
+'''
             }
         }
-        stage('Deploy') {
-            when { allOf { branch 'main'; expression { env.CLOUDMART_DEPLOY_ENABLED == 'true' } } }
+        stage('Container Test') {
+            steps { sh 'bash scripts/container-test.sh "$(cat image-ref.txt)"' }
+        }
+        stage('Docker Save') {
+            when { branch 'main' }
+            steps {
+                sh '''#!/bin/bash
+set -euo pipefail
+docker save "$(cat image-ref.txt)" | gzip -1 > cloudmart-image.tar.gz
+sha256sum cloudmart-image.tar.gz image-ref.txt image-id.txt > cloudmart-image.tar.gz.sha256
+'''
+                archiveArtifacts artifacts: 'image-ref.txt,image-id.txt,cloudmart-image.tar.gz.sha256,dist/build-info.json,reports/junit.xml', fingerprint: true
+            }
+        }
+        stage('Deploy Container') {
+            when { allOf { branch 'main'; expression { env.CLOUDMART_DOCKER_DEPLOY_ENABLED == 'true' } } }
             steps {
                 sshagent(credentials: ['ec2-fastapi-deploy-key']) {
-                    sh '''#!/bin/bash
-set -euo pipefail
-: "${FASTAPI_DEPLOY_HOST:?Missing host}"
-TARGET="deploy@${FASTAPI_DEPLOY_HOST}"
-OPTS=(-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/var/lib/jenkins/.ssh/day05_known_hosts -o HostKeyAlgorithms=ssh-ed25519)
-REMOTE="$(ssh "${OPTS[@]}" "$TARGET" 'mktemp -d /home/deploy/jenkins-deploy/cloudmart.XXXXXXXX')"
-[[ "$REMOTE" =~ ^/home/deploy/jenkins-deploy/cloudmart[.][a-zA-Z0-9]+$ ]]
-scp "${OPTS[@]}" cloudmart.tar.gz cloudmart.tar.gz.sha256 "$TARGET:$REMOTE/"
-ssh "${OPTS[@]}" "$TARGET" "bash -s -- '$REMOTE'" < scripts/deploy.sh
-'''
+                    sh 'bash scripts/transfer-docker.sh'
                 }
             }
         }
         stage('Health Check') {
-            when { allOf { branch 'main'; expression { env.CLOUDMART_DEPLOY_ENABLED == 'true' } } }
+            when { allOf { branch 'main'; expression { env.CLOUDMART_DOCKER_DEPLOY_ENABLED == 'true' } } }
             steps { sh 'node scripts/health-check.js' }
         }
+    }
+    post {
+        cleanup { sh 'rm -f cloudmart-image.tar.gz' }
     }
 }
