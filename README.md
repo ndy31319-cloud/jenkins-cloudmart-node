@@ -44,3 +44,20 @@ New features:
 Deployment:
 
 GitHub -> Jenkins -> Amazon EC2
+
+## Version 1.2.0
+
+New features:
+
+- Docker-based CI/CD
+- Container health check and smoke test
+- Persistent order data with bind mount
+- CLOUD10, AI20 and WELCOME5000 coupons
+- Best discount policy without stacking
+- Twenty automated application tests
+
+Deployment:
+
+GitHub -> Jenkins -> Docker Build
+-> Container Test -> Docker Save
+-> Amazon EC2 -> Docker Load and Run

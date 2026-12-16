@@ -2,6 +2,24 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from '
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 export const policy = { threshold: 200000, discountPercent: 10 };
+// Coupon codes may be reused across separate educational orders.
+const coupons = [
+ {code:'CLOUD10',type:'percent',value:10},
+ {code:'AI20',type:'percent',value:20},
+ {code:'WELCOME5000',type:'fixed',value:5000},
+ {code:'EXPIRED10',type:'percent',value:10,expiresAt:'2000-01-01T00:00:00Z'}
+];
+const isActive = c => !c.expiresAt || Date.now() < Date.parse(c.expiresAt);
+export const activeCoupons = () => coupons.filter(isActive).map(({code,type,value})=>({code,type,value}));
+function resolveCoupon(raw) {
+ if (raw === undefined || raw === null || raw === '') return null;
+ if (typeof raw !== 'string') throw new StoreError('쿠폰은 한 개만 입력해 주세요.');
+ const code = raw.trim().toUpperCase();
+ if (!code) return null;
+ const coupon = coupons.find(c=>c.code===code);
+ if (!coupon || !isActive(coupon)) throw new StoreError('유효하지 않거나 만료된 쿠폰입니다.');
+ return coupon;
+}
 export const catalog = [
  {id:'cloud',name:'Cloud Compute Pro',category:'Cloud',desc:'고성능 클라우드 컴퓨팅 학습 패키지',price:129000,stock:12,icon:'cloud',color:'blue',tag:'BEST SELLER'},
  {id:'gpu',name:'AI GPU Accelerator',category:'AI',desc:'딥러닝 및 모델 추론 워크스테이션',price:249000,stock:8,icon:'cpu',color:'purple',tag:'AI READY'},
@@ -16,14 +34,17 @@ export function createStore(file) {
  function save(next){mkdirSync(dirname(file),{recursive:true});const temp=`${file}.${randomUUID()}.tmp`;writeFileSync(temp,JSON.stringify(next,null,2),{mode:0o600});renameSync(temp,file);state=next;}
  return {
   products:()=>structuredClone(state.products), orders:()=>structuredClone(state.orders),
-  order(items){
+  order(items,rawCoupon){
+   const coupon=resolveCoupon(rawCoupon);
    if(!Array.isArray(items)||!items.length||items.length>30)throw new StoreError('상품을 선택해 주세요.');
    const quantities=new Map();
    for(const item of items){if(!item||typeof item.id!=='string'||!Number.isInteger(item.quantity)||item.quantity<1||item.quantity>100)throw new StoreError('수량은 1~100 사이의 정수여야 합니다.'); quantities.set(item.id,(quantities.get(item.id)||0)+item.quantity);}
    const next=structuredClone(state); const lines=[];
    for(const [id,quantity] of quantities){const p=next.products.find(p=>p.id===id);if(!p)throw new StoreError('존재하지 않는 상품입니다.',404);if(quantity>p.stock)throw new StoreError(`${p.name} 재고가 부족합니다.`,409);p.stock-=quantity;lines.push({id,name:p.name,quantity,unitPrice:p.price,total:p.price*quantity});}
-   const subtotal=lines.reduce((a,b)=>a+b.total,0);const discount=subtotal>=policy.threshold?Math.floor(subtotal*policy.discountPercent/100):0;
-   const order={id:randomUUID(),createdAt:new Date().toISOString(),items:lines,subtotal,discount,total:subtotal-discount};next.orders.unshift(order);save(next);return structuredClone(order);
+   const subtotal=lines.reduce((a,b)=>a+b.total,0);const automaticDiscount=subtotal>=policy.threshold?Math.floor(subtotal*policy.discountPercent/100):0;
+   const couponDiscount=!coupon?0:coupon.type==='percent'?Math.floor(subtotal*coupon.value/100):coupon.value;
+   const discount=Math.min(subtotal,Math.max(automaticDiscount,couponDiscount));
+   const order={id:randomUUID(),createdAt:new Date().toISOString(),items:lines,subtotal,discount,total:subtotal-discount,coupon:coupon?.code||null,discountSource:couponDiscount>automaticDiscount?'coupon':automaticDiscount>0?'automatic':'none'};next.orders.unshift(order);save(next);return structuredClone(order);
   }
  };
 }
