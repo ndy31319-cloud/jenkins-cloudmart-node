@@ -17,6 +17,8 @@ export function createApp({dataFile=process.env.DATA_FILE||resolve(process.cwd()
   if(method==='GET'&&path==='/api/info')return send(res,200,{service:pkg.name,version:pkg.version,commit:meta.commit||'local',build:meta.build||'local',policy,coupons:activeCoupons()});
   if(method==='GET'&&path==='/api/products')return send(res,200,store.products());
   if(method==='GET'&&path==='/api/orders')return send(res,200,store.orders());
+  const cancelMatch=path.match(/^\/api\/orders\/([^/]+)\/cancel$/);
+  if(method==='POST'&&cancelMatch)return send(res,200,store.cancel(cancelMatch[1]));
   if(method==='POST'&&path==='/api/orders'){
    if(!String(req.headers['content-type']).startsWith('application/json'))return send(res,415,{error:'JSON 요청만 지원합니다.'});
    let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>32768){send(res,413,{error:'요청이 너무 큽니다.'});return;}chunks.push(chunk);}
