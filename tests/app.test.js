@@ -1,5 +1,5 @@
-import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createApp} from '../src/server.js';import {createStore} from '../src/store.js';
-async function setup(t){const dir=mkdtempSync(join(tmpdir(),'cloudmart-'));const file=join(dir,'store.json');const server=createApp({dataFile:file});await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(async()=>{await new Promise(r=>server.close(r));rmSync(dir,{recursive:true,force:true});});const base=`http://127.0.0.1:${server.address().port}`;return {file, get:async path=>{const r=await fetch(base+path);return [r.status,await r.json()];},order:async (items,extra={})=>{const r=await fetch(base+'/api/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items,...extra})});return [r.status,await r.json()];}};}
+import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createApp} from '../src/server.js';import {createStore} from '../src/store.js';
+async function setup(t){const dir=mkdtempSync(join(tmpdir(),'cloudmart-'));const file=join(dir,'store.json');const server=createApp({dataFile:file});await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(async()=>{await new Promise(r=>server.close(r));rmSync(dir,{recursive:true,force:true});});const base=`http://127.0.0.1:${server.address().port}`;return {file, cancel:async id=>{const r=await fetch(base+'/api/orders/'+encodeURIComponent(id)+'/cancel',{method:'POST'});return [r.status,await r.json()];}, get:async path=>{const r=await fetch(base+path);return [r.status,await r.json()];},order:async (items,extra={})=>{const r=await fetch(base+'/api/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items,...extra})});return [r.status,await r.json()];}};}
 test('health endpoint reports service and version',async t=>{const a=await setup(t);const [s,b]=await a.get('/health');assert.equal(s,200);assert.equal(b.status,'ok');assert.equal(b.service,'cloudmart-node');assert.match(b.version,/^\d+\.\d+\.\d+$/);});
 test('catalog returns six products',async t=>{const a=await setup(t);const [s,b]=await a.get('/api/products');assert.equal(s,200);assert.equal(b.length,6);});
 test('server calculates price, ignores client price',async t=>{const a=await setup(t);const [s,b]=await a.order([{id:'cloud',quantity:1,price:1}]);assert.equal(s,201);assert.equal(b.total,129000);});
@@ -21,3 +21,39 @@ test('unknown coupon is rejected without changing stock',async t=>{const a=await
 test('expired coupon is rejected',async t=>{const a=await setup(t);assert.equal((await a.order([{id:'cloud',quantity:1}],{coupon:'EXPIRED10'}))[0],400);});
 test('multiple coupons are rejected',async t=>{const a=await setup(t);assert.equal((await a.order([{id:'cloud',quantity:1}],{coupon:['CLOUD10','AI20']}))[0],400);});
 test('coupon metadata exposes only active codes',async t=>{const a=await setup(t);const [s,b]=await a.get('/api/info');assert.equal(s,200);assert.equal(b.coupons.length,3);assert.ok(!b.coupons.some(c=>c.code==='EXPIRED10'));});
+
+test('cancelling a multi-product order restores stock and preserves money', async t => {
+ const a=await setup(t);
+ const [,o]=await a.order([{id:'cloud',quantity:2},{id:'gpu',quantity:1}],{coupon:'AI20'});
+ assert.equal(o.status,'COMPLETED');
+ const [status,c]=await a.cancel(o.id);
+ assert.equal(status,200); assert.equal(c.status,'CANCELLED');
+ assert.equal(c.total,o.total); assert.equal(c.coupon,'AI20'); assert.ok(c.cancelledAt);
+ const [,products]=await a.get('/api/products');
+ assert.equal(products.find(p=>p.id==='cloud').stock,12);
+ assert.equal(products.find(p=>p.id==='gpu').stock,8);
+ assert.equal(createStore(a.file).orders()[0].status,'CANCELLED');
+});
+test('duplicate cancellation is rejected without restoring stock twice',async t=>{
+ const a=await setup(t); const [,o]=await a.order([{id:'cloud',quantity:2}]);
+ assert.equal((await a.cancel(o.id))[0],200);
+ assert.equal((await a.cancel(o.id))[0],409);
+ assert.equal((await a.get('/api/products'))[1][0].stock,12);
+});
+test('unknown cancellation returns 404 without changing existing data',async t=>{
+ const a=await setup(t); await a.order([{id:'cloud',quantity:1}]);
+ const before=readFileSync(a.file,'utf8');
+ assert.equal((await a.cancel('missing-order'))[0],404);
+ assert.equal(readFileSync(a.file,'utf8'),before);
+ // New orders must have explicit state even if cancellation target is missing.
+ assert.equal((await a.get('/api/orders'))[1][0].status,'COMPLETED');
+});
+test('legacy order without status is readable and cancellable after reopening',async t=>{
+ const a=await setup(t); const [,o]=await a.order([{id:'cloud',quantity:2}]);
+ const saved=JSON.parse(readFileSync(a.file,'utf8')); delete saved.orders[0].status;
+ writeFileSync(a.file,JSON.stringify(saved));
+ const store=createStore(a.file);
+ assert.equal(store.orders()[0].status,'COMPLETED');
+ const c=store.cancel(o.id); assert.equal(c.status,'CANCELLED');
+ assert.equal(createStore(a.file).products()[0].stock,12);
+});
