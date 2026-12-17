@@ -33,7 +33,22 @@ export function createStore(file) {
  let state=existsSync(file)?JSON.parse(readFileSync(file,'utf8')):{products:structuredClone(catalog),orders:[]};
  function save(next){mkdirSync(dirname(file),{recursive:true});const temp=`${file}.${randomUUID()}.tmp`;writeFileSync(temp,JSON.stringify(next,null,2),{mode:0o600});renameSync(temp,file);state=next;}
  return {
-  products:()=>structuredClone(state.products), orders:()=>structuredClone(state.orders),
+  products:()=>structuredClone(state.products), orders:()=>structuredClone(state.orders).map(o=>({...o,status:o.status??'COMPLETED'})),
+  cancel(id){
+   const next=structuredClone(state);
+   const order=next.orders.find(o=>o.id===id);
+   if(!order)throw new StoreError('존재하지 않는 주문입니다.',404);
+   if((order.status??'COMPLETED')!=='COMPLETED')throw new StoreError('취소할 수 없는 주문입니다.',409);
+   for(const item of order.items){
+    const product=next.products.find(p=>p.id===item.id);
+    if(!product)throw new StoreError('재고 복구 대상 상품이 없습니다.',409);
+    product.stock+=item.quantity;
+   }
+   order.status='CANCELLED';
+   order.cancelledAt=new Date().toISOString();
+   save(next);
+   return structuredClone(order);
+  },
   order(items,rawCoupon){
    const coupon=resolveCoupon(rawCoupon);
    if(!Array.isArray(items)||!items.length||items.length>30)throw new StoreError('상품을 선택해 주세요.');
@@ -44,7 +59,7 @@ export function createStore(file) {
    const subtotal=lines.reduce((a,b)=>a+b.total,0);const automaticDiscount=subtotal>=policy.threshold?Math.floor(subtotal*policy.discountPercent/100):0;
    const couponDiscount=!coupon?0:coupon.type==='percent'?Math.floor(subtotal*coupon.value/100):coupon.value;
    const discount=Math.min(subtotal,Math.max(automaticDiscount,couponDiscount));
-   const order={id:randomUUID(),createdAt:new Date().toISOString(),items:lines,subtotal,discount,total:subtotal-discount,coupon:coupon?.code||null,discountSource:couponDiscount>automaticDiscount?'coupon':automaticDiscount>0?'automatic':'none'};next.orders.unshift(order);save(next);return structuredClone(order);
+   const order={id:randomUUID(),status:'COMPLETED',createdAt:new Date().toISOString(),items:lines,subtotal,discount,total:subtotal-discount,coupon:coupon?.code||null,discountSource:couponDiscount>automaticDiscount?'coupon':automaticDiscount>0?'automatic':'none'};next.orders.unshift(order);save(next);return structuredClone(order);
   }
  };
 }
