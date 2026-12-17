@@ -38,31 +38,24 @@ docker image inspect --format '{{.Id}}' "$IMAGE" > image-id.txt
         stage('Container Test') {
             steps { sh 'bash scripts/container-test.sh "$(cat image-ref.txt)"' }
         }
-        stage('Docker Save') {
+        stage('ECR Push') {
             when { branch 'main' }
             steps {
-                sh '''#!/bin/bash
-set -euo pipefail
-docker save "$(cat image-ref.txt)" | gzip -1 > cloudmart-image.tar.gz
-sha256sum cloudmart-image.tar.gz image-ref.txt image-id.txt > cloudmart-image.tar.gz.sha256
-'''
-                archiveArtifacts artifacts: 'image-ref.txt,image-id.txt,cloudmart-image.tar.gz.sha256,dist/build-info.json,reports/junit.xml', fingerprint: true
+                sh 'bash scripts/publish-ecr.sh'
+                archiveArtifacts artifacts: 'image-ref.txt,image-id.txt,ecr-tag.txt,ecr-digest-ref.txt,dist/build-info.json,reports/junit.xml', fingerprint: true
             }
         }
         stage('Deploy Container') {
-            when { allOf { branch 'main'; expression { env.CLOUDMART_DOCKER_DEPLOY_ENABLED == 'true' } } }
+            when { allOf { branch 'main'; expression { env.CLOUDMART_ECR_DEPLOY_ENABLED == 'true' } } }
             steps {
                 sshagent(credentials: ['ec2-fastapi-deploy-key']) {
-                    sh 'bash scripts/transfer-docker.sh'
+                    sh 'bash scripts/transfer-ecr.sh'
                 }
             }
         }
         stage('Health Check') {
-            when { allOf { branch 'main'; expression { env.CLOUDMART_DOCKER_DEPLOY_ENABLED == 'true' } } }
+            when { allOf { branch 'main'; expression { env.CLOUDMART_ECR_DEPLOY_ENABLED == 'true' } } }
             steps { sh 'node scripts/health-check.js' }
         }
-    }
-    post {
-        cleanup { sh 'rm -f cloudmart-image.tar.gz' }
     }
 }
