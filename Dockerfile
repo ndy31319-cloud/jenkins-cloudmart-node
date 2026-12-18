@@ -1,6 +1,8 @@
 FROM node:24-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 DATA_FILE=/data/store.json
+COPY dist/package*.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
 COPY dist/ ./
 RUN mkdir -p /data && chown node:node /data
 USER node

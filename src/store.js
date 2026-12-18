@@ -30,8 +30,17 @@ export const catalog = [
 ];
 export class StoreError extends Error { constructor(message,status=400){super(message);this.status=status;} }
 export function createStore(file) {
- let state=existsSync(file)?JSON.parse(readFileSync(file,'utf8')):{products:structuredClone(catalog),orders:[]};
- function save(next){mkdirSync(dirname(file),{recursive:true});const temp=`${file}.${randomUUID()}.tmp`;writeFileSync(temp,JSON.stringify(next,null,2),{mode:0o600});renameSync(temp,file);state=next;}
+ const state=existsSync(file)?JSON.parse(readFileSync(file,'utf8')):{products:structuredClone(catalog),orders:[]};
+ return createStateStore(state,next=>{
+  mkdirSync(dirname(file),{recursive:true});
+  const temp=`${file}.${randomUUID()}.tmp`;
+  writeFileSync(temp,JSON.stringify(next,null,2),{mode:0o600});
+  renameSync(temp,file);
+ });
+}
+export function createStateStore(initial,persist=()=>{}) {
+ let state=structuredClone(initial);
+ function save(next){persist(next);state=next;}
  return {
   products:()=>structuredClone(state.products), orders:()=>structuredClone(state.orders).map(o=>({...o,status:o.status??'COMPLETED'})),
   cancel(id){
