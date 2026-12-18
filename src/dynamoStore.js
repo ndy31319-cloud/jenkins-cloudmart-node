@@ -24,5 +24,5 @@ export async function createDynamoStore() {
   throw new StoreError('동시 변경이 많습니다. 다시 시도해 주세요.',409);
  }
  const query=async method=>createStateStore((await read()).state)[method]();
- return {ready:read,products:()=>query('products'),orders:()=>query('orders'),order:(...a)=>mutate('order',...a),cancel:(...a)=>mutate('cancel',...a)};
+ return {ready:read,products:()=>query('products'),orders:()=>query('orders'),order:(...a)=>mutate('order',...a),cancel:(...a)=>mutate('cancel',...a),advance:(...a)=>mutate('advance',...a)};
 }

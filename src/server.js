@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { readFileSync, realpathSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildStats } from './stats.js';
 import { createStore, StoreError, policy, activeCoupons } from './store.js';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const pkg=JSON.parse(readFileSync(resolve(root,'package.json'),'utf8'));
@@ -17,6 +18,9 @@ export function createApp({dataFile=process.env.DATA_FILE||resolve(process.cwd()
   if(method==='GET'&&path==='/api/info')return send(res,200,{service:pkg.name,version:pkg.version,commit:meta.commit||'local',build:meta.build||'local',policy,coupons:activeCoupons()});
   if(method==='GET'&&path==='/api/products')return send(res,200,await store.products());
   if(method==='GET'&&path==='/api/orders')return send(res,200,await store.orders());
+  if(method==='GET'&&path==='/api/stats')return send(res,200,buildStats(await store.orders()));
+  const advanceMatch=path.match(/^\/api\/orders\/([^/]+)\/next-status$/);
+  if(method==='POST'&&advanceMatch)return send(res,200,await store.advance(advanceMatch[1]));
   const cancelMatch=path.match(/^\/api\/orders\/([^/]+)\/cancel$/);
   if(method==='POST'&&cancelMatch)return send(res,200,await store.cancel(cancelMatch[1]));
   if(method==='POST'&&path==='/api/orders'){

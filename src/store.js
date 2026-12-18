@@ -43,11 +43,20 @@ export function createStateStore(initial,persist=()=>{}) {
  function save(next){persist(next);state=next;}
  return {
   products:()=>structuredClone(state.products), orders:()=>structuredClone(state.orders).map(o=>({...o,status:o.status??'COMPLETED'})),
+  advance(id){
+   const next=structuredClone(state);
+   const order=next.orders.find(o=>o.id===id);
+   if(!order)throw new StoreError('존재하지 않는 주문입니다.',404);
+   const status={COMPLETED:'PREPARING',PREPARING:'SHIPPING',SHIPPING:'DELIVERED'}[order.status??'COMPLETED'];
+   if(!status)throw new StoreError('배송 상태를 변경할 수 없습니다.',409);
+   order.status=status;order.updatedAt=new Date().toISOString();
+   save(next);return structuredClone(order);
+  },
   cancel(id){
    const next=structuredClone(state);
    const order=next.orders.find(o=>o.id===id);
    if(!order)throw new StoreError('존재하지 않는 주문입니다.',404);
-   if((order.status??'COMPLETED')!=='COMPLETED')throw new StoreError('취소할 수 없는 주문입니다.',409);
+   if(!['COMPLETED','PREPARING'].includes(order.status??'COMPLETED'))throw new StoreError('취소할 수 없는 주문입니다.',409);
    for(const item of order.items){
     const product=next.products.find(p=>p.id===item.id);
     if(!product)throw new StoreError('재고 복구 대상 상품이 없습니다.',409);

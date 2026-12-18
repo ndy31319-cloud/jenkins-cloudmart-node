@@ -81,3 +81,23 @@ GitHub -> Jenkins -> Docker Build
 -> Container Test -> Amazon ECR Push
 -> Amazon EC2 Pull -> Container Run
 -> Health Check
+
+## Version 1.4.0
+
+New features:
+
+- Amazon ECS/Fargate deployment
+- Application Load Balancer
+- DynamoDB shared application state
+- Conditional writes with revision checking
+- Existing JSON data migration
+- Shipping status management
+- Order analytics dashboard
+- Thirty automated application tests
+
+Deployment:
+
+GitHub -> Jenkins -> Docker Build
+-> Container Test -> Amazon ECR
+-> ECS Task Definition -> ECS Service
+-> ALB Health Check

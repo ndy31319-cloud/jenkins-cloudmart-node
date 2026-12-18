@@ -9,21 +9,30 @@ function renderFilters(){$('filters').innerHTML=['All',...new Set(products.map(p
 function renderCart(){let subtotal=0,count=0;const lines=[];for(const [id,qty] of cart){const p=products.find(x=>x.id===id);if(!p)continue;subtotal+=p.price*qty;count+=qty;lines.push(`<div class="cartline"><div><strong>${esc(p.name)}</strong><div class="muted">${won(p.price*qty)}</div></div><div class="qty"><button data-minus="${id}">−</button>${qty}<button data-plus="${id}">+</button><button data-remove="${id}" aria-label="삭제">×</button></div></div>`);}const policy=info.policy||{threshold:Infinity,discountPercent:0};const automatic=subtotal>=policy.threshold?Math.floor(subtotal*policy.discountPercent/100):0;const code=$('couponCode').value.trim().toUpperCase();const coupon=(info.coupons||[]).find(c=>c.code===code);const invalid=Boolean(code&&!coupon);const offer=!coupon?0:coupon.type==='percent'?Math.floor(subtotal*coupon.value/100):coupon.value;const discount=Math.min(subtotal,Math.max(automatic,offer));$('couponMessage').textContent=invalid?'유효한 쿠폰을 입력해 주세요.':code?(offer>automatic?'쿠폰 할인 적용':'기존 구매 할인 유지 (중복 할인 없음)'):'구매 할인과 쿠폰 중 더 큰 할인 적용';$('cartItems').innerHTML=lines.join('')||'<p class="muted">장바구니가 비어 있습니다.</p>';$('count').textContent=count;$('subtotal').textContent=won(subtotal);$('discount').textContent=won(discount);$('total').textContent=won(subtotal-discount);$('checkout').disabled=busy||count===0||invalid;}
 function add(id){const p=products.find(x=>x.id===id);if(!p)return;const qty=(cart.get(id)||0)+1;if(qty>p.stock)return toast('재고 수량을 초과할 수 없습니다.');cart.set(id,qty);renderCart();toast(`${p.name} 장바구니 추가`);}
 let cancelling=false;
+const statusNames={COMPLETED:'주문 완료',PREPARING:'배송 준비',SHIPPING:'배송 중',DELIVERED:'배송 완료',CANCELLED:'취소 완료'};
 function renderOrders(){
  $('orderList').innerHTML=orders.map(o=>{
-  const cancelled=o.status==='CANCELLED';
-  return `<div class="order"><div><strong>${esc(o.items.map(i=>`${i.name} × ${i.quantity}`).join(', '))}</strong><br><small>${esc(new Date(o.createdAt).toLocaleString('ko-KR'))} · ${esc(o.id.slice(0,8))}</small><br><span class="order-state ${cancelled?'cancelled':'completed'}">${cancelled?'취소 완료':'주문 완료'}</span></div><div class="order-action"><strong>${won(o.total)}</strong>${cancelled?'':`<button type="button" class="cancel-order" data-cancel="${esc(o.id)}" ${cancelling?'disabled':''}>주문 취소</button>`}</div></div>`;
- }).join('')||'<p class="muted">아직 주문 내역이 없습니다. 첫 주문을 등록해 보세요.</p>';
+  const status=o.status||'COMPLETED';
+  const canCancel=['COMPLETED','PREPARING'].includes(status);
+  const canAdvance=['COMPLETED','PREPARING','SHIPPING'].includes(status);
+  return `<div class="order"><div><strong>${esc(o.items.map(i=>`${i.name} × ${i.quantity}`).join(', '))}</strong><br><small>${esc(new Date(o.createdAt).toLocaleString('ko-KR'))} · ${esc(o.id.slice(0,8))}</small><br><span class="order-state ${status==='CANCELLED'?'cancelled':'completed'}">${esc(statusNames[status]||status)}</span></div><div class="order-action"><strong>${won(o.total)}</strong>${canAdvance?`<button type="button" class="advance-order" data-advance="${esc(o.id)}" ${cancelling?'disabled':''}>다음 배송 상태 →</button>`:''}${canCancel?`<button type="button" class="cancel-order" data-cancel="${esc(o.id)}" ${cancelling?'disabled':''}>주문 취소</button>`:''}</div></div>`;
+ }).join('')||'<p class="muted">아직 주문 내역이 없습니다.</p>';
 }
 $('orderList').onclick=async e=>{
- const id=e.target.closest('[data-cancel]')?.dataset.cancel;
- if(!id||cancelling||!confirm('주문을 취소하고 재고를 복구할까요?'))return;
+ const button=e.target.closest('[data-cancel],[data-advance]');
+ if(!button||cancelling)return;
+ const cancel=Boolean(button.dataset.cancel);const id=button.dataset.cancel||button.dataset.advance;
+ if(cancel&&!confirm('주문을 취소하고 재고를 복구할까요?'))return;
  cancelling=true;renderOrders();
- try{await api('/api/orders/'+encodeURIComponent(id)+'/cancel',{method:'POST'});toast('주문 취소 및 재고 복구 완료');await refresh();}
+ try{await api('/api/orders/'+encodeURIComponent(id)+(cancel?'/cancel':'/next-status'),{method:'POST'});toast(cancel?'주문 취소 및 재고 복구 완료':'배송 상태 변경 완료');await refresh();}
  catch(e){toast(e.message);await refresh().catch(()=>{});}
  finally{cancelling=false;renderOrders();}
 };
-async function refresh(){[products,orders]=await Promise.all([api('/api/products'),api('/api/orders')]);$('productCount').textContent=products.length;renderFilters();renderProducts();renderCart();renderOrders();}
+function renderStats(s){
+ const cards=[['총 주문',s.totalOrders+'건'],['정상 주문',s.activeOrders+'건'],['취소',s.cancelledOrders+'건'],['주문 완료',s.completedOrders+'건'],['배송 준비',s.preparingOrders+'건'],['배송 중',s.shippingOrders+'건'],['배송 완료',s.deliveredOrders+'건'],['순 주문 금액',won(s.netSales)]];
+ $('statsPanel').innerHTML=cards.map(([label,value])=>`<div><small>${esc(label)}</small><strong>${esc(value)}</strong></div>`).join('');
+}
+async function refresh(){const [p,o,s]=await Promise.all([api('/api/products'),api('/api/orders'),api('/api/stats')]);products=p;orders=o;$('productCount').textContent=products.length;renderFilters();renderProducts();renderCart();renderOrders();renderStats(s);}
 async function health(){try{const h=await api('/health');$('status').textContent=h.status==='ok'?'ONLINE':'CHECK';$('status').classList.toggle('green',h.status==='ok');}catch{$('status').textContent='OFFLINE';$('status').classList.remove('green');}}
 $('filters').onclick=e=>{const c=e.target.dataset.cat;if(c){category=c;renderFilters();renderProducts();}};$('search').oninput=renderProducts;$('products').onclick=e=>{if(e.target.dataset.add)add(e.target.dataset.add);};$('cartOpen').onclick=()=>{$('cart').showModal();};$('cartClose').onclick=()=>$('cart').close();$('cartItems').onclick=e=>{const {minus,plus,remove}=e.target.dataset;if(plus)add(plus);if(minus){const n=(cart.get(minus)||1)-1;n?cart.set(minus,n):cart.delete(minus);}if(remove)cart.delete(remove);renderCart();};$('couponCode').oninput=renderCart;$('couponChips').onclick=e=>{if(e.target.dataset.coupon){$('couponCode').value=e.target.dataset.coupon;renderCart();}};$('refreshOrders').onclick=()=>refresh().catch(e=>toast(e.message));$('checkout').onclick=async()=>{if(busy)return;busy=true;renderCart();try{const o=await api('/api/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:[...cart].map(([id,quantity])=>({id,quantity})),coupon:$('couponCode').value.trim()})});cart.clear();$('couponCode').value='';$('cart').close();toast(`주문 완료 · ${won(o.total)}`);await refresh();}catch(e){toast(e.message);await refresh().catch(()=>{});}finally{busy=false;renderCart();}};
 try{info=await api('/api/info');$('couponChips').innerHTML=(info.coupons||[]).map(c=>`<button type="button" data-coupon="${esc(c.code)}">${esc(c.code)} · ${c.type==='percent'?c.value+'%':won(c.value)}</button>`).join('');$('version').textContent=`v${info.version}`;$('build').textContent=info.build==='local'?'LOCAL':`#${info.build}`;$('commit').textContent=`Git Commit: ${info.commit.slice(0,12)}`;$('promo').textContent=info.policy.discountPercent?`✦ ${won(info.policy.threshold)} 이상 구매 시 ${info.policy.discountPercent}% 할인`:'✦ CLOUD · AI · DEVOPS 교육용 스토어';await refresh();}catch(e){toast(e.message);}health();setInterval(health,15000);
