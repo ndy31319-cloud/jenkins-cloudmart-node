@@ -36,3 +36,50 @@ async function refresh(){const [p,o,s]=await Promise.all([api('/api/products'),a
 async function health(){try{const h=await api('/health');$('status').textContent=h.status==='ok'?'ONLINE':'CHECK';$('status').classList.toggle('green',h.status==='ok');}catch{$('status').textContent='OFFLINE';$('status').classList.remove('green');}}
 $('filters').onclick=e=>{const c=e.target.dataset.cat;if(c){category=c;renderFilters();renderProducts();}};$('search').oninput=renderProducts;$('products').onclick=e=>{if(e.target.dataset.add)add(e.target.dataset.add);};$('cartOpen').onclick=()=>{$('cart').showModal();};$('cartClose').onclick=()=>$('cart').close();$('cartItems').onclick=e=>{const {minus,plus,remove}=e.target.dataset;if(plus)add(plus);if(minus){const n=(cart.get(minus)||1)-1;n?cart.set(minus,n):cart.delete(minus);}if(remove)cart.delete(remove);renderCart();};$('couponCode').oninput=renderCart;$('couponChips').onclick=e=>{if(e.target.dataset.coupon){$('couponCode').value=e.target.dataset.coupon;renderCart();}};$('refreshOrders').onclick=()=>refresh().catch(e=>toast(e.message));$('checkout').onclick=async()=>{if(busy)return;busy=true;renderCart();try{const o=await api('/api/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:[...cart].map(([id,quantity])=>({id,quantity})),coupon:$('couponCode').value.trim()})});cart.clear();$('couponCode').value='';$('cart').close();toast(`주문 완료 · ${won(o.total)}`);await refresh();}catch(e){toast(e.message);await refresh().catch(()=>{});}finally{busy=false;renderCart();}};
 try{info=await api('/api/info');$('couponChips').innerHTML=(info.coupons||[]).map(c=>`<button type="button" data-coupon="${esc(c.code)}">${esc(c.code)} · ${c.type==='percent'?c.value+'%':won(c.value)}</button>`).join('');$('version').textContent=`v${info.version}`;$('build').textContent=info.build==='local'?'LOCAL':`#${info.build}`;$('commit').textContent=`Git Commit: ${info.commit.slice(0,12)}`;$('promo').textContent=info.policy.discountPercent?`✦ ${won(info.policy.threshold)} 이상 구매 시 ${info.policy.discountPercent}% 할인`:'✦ CLOUD · AI · DEVOPS 교육용 스토어';await refresh();}catch(e){toast(e.message);}health();setInterval(health,15000);
+
+// AI service is isolated from the existing shopping and order workflow.
+async function aiHealth() {
+    try {
+        const h = await api('/api/ai/health');
+        $('aiStatus').textContent = h.status === 'ok' ? `AI ONLINE · v${h.version}` : 'AI CHECK';
+    } catch {
+        $('aiStatus').textContent = 'AI OFFLINE · 기존 쇼핑 기능은 이용 가능';
+    }
+}
+$('aiForm').onsubmit = async e => {
+    e.preventDefault();
+    const mode = e.submitter?.value === 'agent' ? 'agent' : 'recommend';
+    const question = $('aiQuestion').value.trim();
+    if (!question) return;
+    const rawBudget = $('aiBudget').value;
+    const budget = rawBudget === '' ? null : Number(rawBudget);
+    const buttons = [...$('aiForm').querySelectorAll('button')];
+    buttons.forEach(b => b.disabled = true);
+    $('aiAnswer').textContent = '조회 중…';
+    $('aiTools').textContent = '';
+    $('aiResults').replaceChildren();
+    try {
+        const data = await api('/api/ai/' + mode, {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({question, budget}),
+            signal: AbortSignal.timeout(25000)
+        });
+        const matches = mode === 'recommend' ? data.products :
+            data.tools?.includes('search_products') && Array.isArray(data.result) ? data.result : [];
+        $('aiAnswer').textContent = mode === 'recommend' ?
+            (matches.length ? '조건에 맞는 추천 상품입니다.' : '조건에 맞는 상품이 없습니다.') : data.answer;
+        $('aiTools').textContent = mode === 'agent' ? `모드: ${data.mode} · 호출 도구: ${data.tools.join(', ')}` : 'TF-IDF · 코사인 유사도 · 예산 및 재고 필터';
+        $('aiResults').innerHTML = matches.map(p => `<div><small>추천 상품</small><strong>${esc(p.name)}</strong><p>${esc(won(p.price))} · 재고 ${esc(p.stock)}개</p><button type="button" class="outline" data-ai-add="${esc(p.id)}">장바구니 담기</button></div>`).join('');
+    } catch {
+        $('aiAnswer').textContent = 'AI 서비스에 접근할 수 없습니다. 기존 상품·주문 기능은 이용할 수 있습니다.';
+    } finally {
+        buttons.forEach(b => b.disabled = false);
+    }
+};
+$('aiResults').onclick = async e => {
+    const id = e.target.closest('[data-ai-add]')?.dataset.aiAdd;
+    if (!id) return;
+    try { await refresh(); add(id); } catch (err) { toast(err.message); }
+};
+aiHealth();
