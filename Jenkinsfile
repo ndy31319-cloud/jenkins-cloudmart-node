@@ -6,7 +6,7 @@ pipeline {
         disableRestartFromStage()
         skipStagesAfterUnstable()
         buildDiscarder(logRotator(numToKeepStr: '10'))
-        timeout(time: 30, unit: 'MINUTES')
+        timeout(time: 45, unit: 'MINUTES')
     }
     stages {
         stage('Checkout') {
@@ -45,16 +45,15 @@ docker image inspect --format '{{.Id}}' "$IMAGE" > image-id.txt
                 archiveArtifacts artifacts: 'image-ref.txt,image-id.txt,ecr-tag.txt,ecr-digest-ref.txt,dist/build-info.json,reports/junit.xml', fingerprint: true
             }
         }
-        stage('Deploy Container') {
-            when { allOf { branch 'main'; expression { env.CLOUDMART_ECR_DEPLOY_ENABLED == 'true' } } }
+        stage('ECS Deploy') {
+            when { allOf { branch 'main'; expression { env.CLOUDMART_ECS_DEPLOY_ENABLED == 'true' } } }
             steps {
-                sshagent(credentials: ['ec2-fastapi-deploy-key']) {
-                    sh 'bash scripts/transfer-ecr.sh'
-                }
+                sh 'bash scripts/ecs-deploy.sh'
+                archiveArtifacts artifacts: 'ecs-taskdef-arn.txt,ecs-image.txt', fingerprint: true
             }
         }
         stage('Health Check') {
-            when { allOf { branch 'main'; expression { env.CLOUDMART_ECR_DEPLOY_ENABLED == 'true' } } }
+            when { allOf { branch 'main'; expression { env.CLOUDMART_ECS_DEPLOY_ENABLED == 'true' } } }
             steps { sh 'node scripts/health-check.js' }
         }
     }
