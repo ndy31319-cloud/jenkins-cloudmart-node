@@ -101,3 +101,29 @@ GitHub -> Jenkins -> Docker Build
 -> Container Test -> Amazon ECR
 -> ECS Task Definition -> ECS Service
 -> ALB Health Check
+
+## Version 1.5.0
+
+New features:
+
+- CloudMart AI product recommendation
+- TF-IDF and cosine similarity
+- Budget and inventory filtering
+- Read-only tool-calling assistant
+- Optional Amazon Bedrock integration
+- Python FastAPI service
+- Multi-service Jenkins CI/CD
+- Separate ECR repositories and ECS services
+- ALB path-based routing
+- Thirty-one Node.js tests
+- Twelve Python AI tests
+
+AI API version: 1.0.0
+
+Deployment:
+
+GitHub -> Jenkins -> Node.js and Python Tests
+-> Docker Images -> Amazon ECR
+-> AI ECS Service -> CloudMart ECS Service
+-> Health Checks
+

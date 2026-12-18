@@ -1,5 +1,5 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createApp} from '../src/server.js';import {createStore} from '../src/store.js';
-async function setup(t){const dir=mkdtempSync(join(tmpdir(),'cloudmart-'));const file=join(dir,'store.json');const server=createApp({dataFile:file});await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(async()=>{await new Promise(r=>server.close(r));rmSync(dir,{recursive:true,force:true});});const base=`http://127.0.0.1:${server.address().port}`;return {file, cancel:async id=>{const r=await fetch(base+'/api/orders/'+encodeURIComponent(id)+'/cancel',{method:'POST'});return [r.status,await r.json()];}, get:async path=>{const r=await fetch(base+path);return [r.status,await r.json()];},order:async (items,extra={})=>{const r=await fetch(base+'/api/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items,...extra})});return [r.status,await r.json()];}};}
+async function setup(t){const dir=mkdtempSync(join(tmpdir(),'cloudmart-'));const file=join(dir,'store.json');const server=createApp({dataFile:file});await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(async()=>{await new Promise(r=>server.close(r));rmSync(dir,{recursive:true,force:true});});const base=`http://127.0.0.1:${server.address().port}`;return {file, advance:async id=>{const r=await fetch(base+'/api/orders/'+encodeURIComponent(id)+'/next-status',{method:'POST'});return [r.status,await r.json()];}, cancel:async id=>{const r=await fetch(base+'/api/orders/'+encodeURIComponent(id)+'/cancel',{method:'POST'});return [r.status,await r.json()];}, get:async path=>{const r=await fetch(base+path);return [r.status,await r.json()];},order:async (items,extra={})=>{const r=await fetch(base+'/api/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items,...extra})});return [r.status,await r.json()];}};}
 test('health endpoint reports service and version',async t=>{const a=await setup(t);const [s,b]=await a.get('/health');assert.equal(s,200);assert.equal(b.status,'ok');assert.equal(b.service,'cloudmart-node');assert.match(b.version,/^\d+\.\d+\.\d+$/);});
 test('catalog returns six products',async t=>{const a=await setup(t);const [s,b]=await a.get('/api/products');assert.equal(s,200);assert.equal(b.length,6);});
 test('server calculates price, ignores client price',async t=>{const a=await setup(t);const [s,b]=await a.order([{id:'cloud',quantity:1,price:1}]);assert.equal(s,201);assert.equal(b.total,129000);});
@@ -57,3 +57,34 @@ test('legacy order without status is readable and cancellable after reopening',a
  const c=store.cancel(o.id); assert.equal(c.status,'CANCELLED');
  assert.equal(createStore(a.file).products()[0].stock,12);
 });
+
+test('shipping advances from COMPLETED to PREPARING to SHIPPING to DELIVERED',async t=>{
+ const a=await setup(t);const [,o]=await a.order([{id:'cloud',quantity:1}]);
+ for(const status of ['PREPARING','SHIPPING','DELIVERED']){
+  const [code,updated]=await a.advance(o.id);assert.equal(code,200);assert.equal(updated.status,status);
+ }
+ assert.equal((await a.advance(o.id))[0],409);
+});
+test('PREPARING order can be cancelled and stock restored',async t=>{
+ const a=await setup(t);const [,o]=await a.order([{id:'cloud',quantity:2}]);assert.equal((await a.advance(o.id))[0],200);
+ assert.equal((await a.cancel(o.id))[0],200);assert.equal((await a.get('/api/products'))[1][0].stock,12);
+});
+test('SHIPPING and DELIVERED cannot be cancelled',async t=>{
+ const a=await setup(t);const [,o]=await a.order([{id:'cloud',quantity:1}]);await a.advance(o.id);await a.advance(o.id);
+ assert.equal((await a.cancel(o.id))[0],409);await a.advance(o.id);assert.equal((await a.cancel(o.id))[0],409);
+ assert.equal((await a.get('/api/products'))[1][0].stock,11);
+});
+test('cancelled and unknown orders cannot advance',async t=>{
+ const a=await setup(t);const [,o]=await a.order([{id:'cloud',quantity:1}]);await a.cancel(o.id);
+ assert.equal((await a.advance(o.id))[0],409);assert.equal((await a.advance('missing'))[0],404);
+});
+test('stats excludes cancelled orders and preserves discount',async t=>{
+ const a=await setup(t);const [,o]=await a.order([{id:'cloud',quantity:2}],{coupon:'AI20'});const [,c]=await a.order([{id:'cloud',quantity:1}]);await a.cancel(c.id);await a.advance(o.id);
+ const [code,s]=await a.get('/api/stats');assert.equal(code,200);assert.equal(s.totalOrders,2);assert.equal(s.cancelledOrders,1);assert.equal(s.preparingOrders,1);assert.equal(s.netSales,206400);
+});
+test('shipping state persists after reopening JSON store',async t=>{
+ const a=await setup(t);const [,o]=await a.order([{id:'cloud',quantity:1}]);await a.advance(o.id);
+ assert.equal(createStore(a.file).orders()[0].status,'PREPARING');
+});
+
+test('CloudMart AI UI points to same-origin recommendation and agent routes',async t=>{const a=await setup(t);const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');const js=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');assert.match(html,/id="aiForm"/);assert.match(html,/value="recommend"/);assert.match(html,/value="agent"/);assert.ok(js.includes("'/api/ai/' + mode"));});
